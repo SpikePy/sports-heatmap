@@ -83,7 +83,7 @@ const TrackHeatmapLayer = L.Layer.extend({
 
   onAdd(map) {
     this._map = map;
-    this._canvas = L.DomUtil.create("canvas", "leaflet-heatmap-layer leaflet-zoom-animated");
+    this._canvas = L.DomUtil.create("canvas", "leaflet-heatmap-layer");
     this._canvas.style.pointerEvents = "none";
     this._canvas.style.position = "absolute";
     this._canvas.style.top = "0";
@@ -92,13 +92,13 @@ const TrackHeatmapLayer = L.Layer.extend({
     const pane = map.getPanes().overlayPane;
     pane.appendChild(this._canvas);
 
-    map.on("moveend zoomend resize", this._reset, this);
+    map.on("moveend zoomend viewreset resize", this._reset, this);
     this._reset();
   },
 
   onRemove(map) {
     L.DomUtil.remove(this._canvas);
-    map.off("moveend zoomend resize", this._reset, this);
+    map.off("moveend zoomend viewreset resize", this._reset, this);
   },
 
   _reset() {
@@ -106,8 +106,10 @@ const TrackHeatmapLayer = L.Layer.extend({
     const topLeft = this._map.containerPointToLayerPoint([0, 0]);
     L.DomUtil.setPosition(this._canvas, topLeft);
     const size = this._map.getSize();
-    this._canvas.width = size.x;
-    this._canvas.height = size.y;
+    if (this._canvas.width !== size.x || this._canvas.height !== size.y) {
+      this._canvas.width = size.x;
+      this._canvas.height = size.y;
+    }
     this.redraw();
   },
 
@@ -126,18 +128,15 @@ const TrackHeatmapLayer = L.Layer.extend({
     const zoom = this._map.getZoom();
 
     // Scale line width & per-track heat contribution with zoom
-    const baseWidth = Math.max(2.0, Math.min(6.5, (zoom - 6) * 0.65));
-    const baseAlpha = Math.min(0.45, Math.max(0.06, 0.14 * this._intensity));
+    const baseWidth = Math.max(2.0, Math.min(6.0, (zoom - 6) * 0.65));
+    const coreAlpha = Math.min(0.55, Math.max(0.08, 0.16 * this._intensity));
+    const haloAlpha = Math.min(0.28, coreAlpha * 0.45);
 
-    // Draw grayscale density onto the canvas using additive blending ('lighter')
+    // Accumulate visit density in the alpha channel using source-over
     ctx.save();
-    ctx.globalCompositeOperation = "lighter";
+    ctx.globalCompositeOperation = "source-over";
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-
-    // Soft outer halo + crisp core for each track
-    const haloAlpha = Math.min(0.25, baseAlpha * 0.45);
-    const coreAlpha = baseAlpha;
 
     for (let t = 0; t < this._tracks.length; t++) {
       const track = this._tracks[t];
@@ -148,37 +147,31 @@ const TrackHeatmapLayer = L.Layer.extend({
       if (pts.length < 2) continue;
 
       ctx.beginPath();
-      let first = true;
       for (let i = 0; i < pts.length; i++) {
         const p = this._map.latLngToContainerPoint(pts[i]);
-        if (first) {
-          ctx.moveTo(p.x, p.y);
-          first = false;
-        } else {
-          ctx.lineTo(p.x, p.y);
-        }
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
       }
 
-      // Outer glow
+      // Soft outer halo
       ctx.lineWidth = baseWidth * 2.2;
-      ctx.strokeStyle = `rgba(255,255,255,${haloAlpha})`;
+      ctx.strokeStyle = `rgba(0,0,0,${haloAlpha})`;
       ctx.stroke();
 
       // Core line
       ctx.lineWidth = baseWidth;
-      ctx.strokeStyle = `rgba(255,255,255,${coreAlpha})`;
+      ctx.strokeStyle = `rgba(0,0,0,${coreAlpha})`;
       ctx.stroke();
     }
     ctx.restore();
 
-    // Map accumulated density (red channel) through the thermal LUT
+    // Map accumulated alpha (0..255) through the thermal LUT
     const imgData = ctx.getImageData(0, 0, w, h);
     const data = imgData.data;
     for (let i = 0; i < data.length; i += 4) {
-      const v = data[i]; // R channel holds accumulated heat 0..255
-      if (v === 0) continue;
-      // Gamma curve to make 1-visit tracks clearly visible while preserving hot peaks
-      const mapped = Math.min(255, Math.round(Math.pow(v / 255, 0.72) * 255));
+      const a = data[i + 3];
+      if (a === 0) continue;
+      const mapped = Math.min(255, Math.round(Math.pow(a / 255, 0.85) * 255));
       const lutIdx = mapped * 4;
       data[i]     = THERMAL_LUT[lutIdx];
       data[i + 1] = THERMAL_LUT[lutIdx + 1];
