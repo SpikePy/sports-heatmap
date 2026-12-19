@@ -83,9 +83,9 @@ pip install -r requirements.txt
 
 ### 4. Serve Website Locally
 ```bash
-python3 -m http.server 8000 --directory site
+python3 serve.py
 ```
-Open `http://localhost:8000` in a browser.
+Serves `site/` at `http://127.0.0.1:8000` and automatically opens a tab in the default browser (supports `--port`, `--host`, and `--no-browser`).
 
 ---
 

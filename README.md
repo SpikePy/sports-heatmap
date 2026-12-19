@@ -14,7 +14,7 @@ An interactive OpenStreetMap thermal heatmap for your Garmin Connect GPS activit
   - **Thermal Heatmap**: Seldom-visited sections glow cool blue/cyan, while frequently visited sections heat up through green and yellow to fiery orange, red, and white-hot.
   - **Activity & Date Filters**: Filter by sport (Biking, Running, Hiking, Walking, Mountaineering, Inline Skating, Swimming, Other) and year range.
   - **Click-to-Inspect**: Click any section on the map to see a chronological list of every visit and track that passed through that spot, and click any track to highlight its full route.
-  - **Multiple Base Maps**: Switch between Dark (CSS-filtered OpenStreetMap, no API key required), OSM Standard, and OpenTopoMap.
+  - **Multiple Base Maps**: Switch between Dark (CSS-filtered OpenStreetMap, no API key required), OSM Standard, OpenTopoMap, and Google Maps (Streets, Satellite Hybrid, Terrain).
 
 ## Setup
 
@@ -49,10 +49,10 @@ Download all activities:
 ### 4. Launch the website locally
 
 ```bash
-python3 -m http.server 8000 --directory site
+python3 serve.py
 ```
 
-Then open **http://localhost:8000** in your browser.
+This serves `site/` at **http://127.0.0.1:8000** and automatically opens a new tab in your default browser (use `--port` to change the port or `--no-browser` to skip opening the browser).
 
 ## Updating with New Activities
 

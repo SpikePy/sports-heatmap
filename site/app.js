@@ -25,6 +25,21 @@ const BASEMAPS = {
     attribution: 'Map data: &copy; OpenStreetMap, SRTM | Style: &copy; OpenTopoMap',
     maxZoom: 17,
   }),
+  google: L.tileLayer("https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}", {
+    attribution: '&copy; Google Maps',
+    subdomains: ["0", "1", "2", "3"],
+    maxZoom: 20,
+  }),
+  google_sat: L.tileLayer("https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}", {
+    attribution: '&copy; Google Maps',
+    subdomains: ["0", "1", "2", "3"],
+    maxZoom: 20,
+  }),
+  google_terrain: L.tileLayer("https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}", {
+    attribution: '&copy; Google Maps',
+    subdomains: ["0", "1", "2", "3"],
+    maxZoom: 20,
+  }),
 };
 
 // Build 256-entry thermal color lookup table (RGBA)
