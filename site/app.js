@@ -1,0 +1,529 @@
+/* Sports Heatmap — OpenStreetMap + Canvas Thermal Heatmap + Section Inspector */
+
+const SPORT_META = {
+  biking:         { label: "Biking",         color: "#38bdf8" },
+  running:        { label: "Running",        color: "#f97316" },
+  hiking:         { label: "Hiking",         color: "#22c55e" },
+  walking:        { label: "Walking",        color: "#a3e635" },
+  mountaineering: { label: "Mountaineering", color: "#c084fc" },
+  inline_skating: { label: "Inline Skating", color: "#f472b6" },
+  swimming:       { label: "Swimming",       color: "#2dd4bf" },
+  other:          { label: "Other",          color: "#94a3b8" },
+};
+
+const BASEMAPS = {
+  dark: L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO',
+    maxZoom: 19,
+  }),
+  osm: L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxZoom: 19,
+  }),
+  topo: L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", {
+    attribution: 'Map data: &copy; OpenStreetMap, SRTM | Style: &copy; OpenTopoMap',
+    maxZoom: 17,
+  }),
+};
+
+// Build 256-entry thermal color lookup table (RGBA)
+// Low density = cool blue/cyan -> medium = green/yellow -> high = orange/red/white-hot
+function buildThermalLUT() {
+  const stops = [
+    [0.00, [0,   0,   0,   0]],
+    [0.05, [29,  78,  216, 155]], // deep blue (seldom)
+    [0.20, [6,   182, 212, 200]], // cyan
+    [0.42, [34,  197, 94,  220]], // green
+    [0.64, [250, 204, 21,  235]], // yellow
+    [0.80, [249, 115, 22,  245]], // orange
+    [0.92, [239, 68,  68,  252]], // red
+    [1.00, [255, 255, 240, 255]], // white-hot (frequent)
+  ];
+  const lut = new Uint8ClampedArray(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    let s0 = stops[0], s1 = stops[stops.length - 1];
+    for (let j = 0; j < stops.length - 1; j++) {
+      if (t >= stops[j][0] && t <= stops[j + 1][0]) {
+        s0 = stops[j];
+        s1 = stops[j + 1];
+        break;
+      }
+    }
+    const span = s1[0] - s0[0] || 1;
+    const f = (t - s0[0]) / span;
+    const idx = i * 4;
+    lut[idx]     = Math.round(s0[1][0] + (s1[1][0] - s0[1][0]) * f);
+    lut[idx + 1] = Math.round(s0[1][1] + (s1[1][1] - s0[1][1]) * f);
+    lut[idx + 2] = Math.round(s0[1][2] + (s1[1][2] - s0[1][2]) * f);
+    lut[idx + 3] = Math.round(s0[1][3] + (s1[1][3] - s0[1][3]) * f);
+  }
+  return lut;
+}
+
+const THERMAL_LUT = buildThermalLUT();
+
+// Custom Leaflet Canvas Layer that accumulates track density and applies thermal coloring
+const TrackHeatmapLayer = L.Layer.extend({
+  initialize() {
+    this._tracks = [];
+    this._intensity = 1.0;
+  },
+
+  setTracks(tracks) {
+    this._tracks = tracks;
+    this.redraw();
+  },
+
+  setIntensity(val) {
+    this._intensity = val;
+    this.redraw();
+  },
+
+  onAdd(map) {
+    this._map = map;
+    this._canvas = L.DomUtil.create("canvas", "leaflet-heatmap-layer leaflet-zoom-animated");
+    this._canvas.style.pointerEvents = "none";
+    this._canvas.style.position = "absolute";
+    this._canvas.style.top = "0";
+    this._canvas.style.left = "0";
+
+    const pane = map.getPanes().overlayPane;
+    pane.appendChild(this._canvas);
+
+    map.on("moveend zoomend resize", this._reset, this);
+    this._reset();
+  },
+
+  onRemove(map) {
+    L.DomUtil.remove(this._canvas);
+    map.off("moveend zoomend resize", this._reset, this);
+  },
+
+  _reset() {
+    if (!this._map) return;
+    const topLeft = this._map.containerPointToLayerPoint([0, 0]);
+    L.DomUtil.setPosition(this._canvas, topLeft);
+    const size = this._map.getSize();
+    this._canvas.width = size.x;
+    this._canvas.height = size.y;
+    this.redraw();
+  },
+
+  redraw() {
+    if (!this._map || !this._canvas) return;
+    const ctx = this._canvas.getContext("2d", { willReadFrequently: true });
+    const w = this._canvas.width;
+    const h = this._canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    if (!this._tracks.length || w === 0 || h === 0) return;
+
+    const bounds = this._map.getBounds();
+    const s = bounds.getSouth(), n = bounds.getNorth();
+    const west = bounds.getWest(), east = bounds.getEast();
+    const zoom = this._map.getZoom();
+
+    // Scale line width & per-track heat contribution with zoom
+    const baseWidth = Math.max(2.0, Math.min(6.5, (zoom - 6) * 0.65));
+    const baseAlpha = Math.min(0.45, Math.max(0.06, 0.14 * this._intensity));
+
+    // Draw grayscale density onto the canvas using additive blending ('lighter')
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Soft outer halo + crisp core for each track
+    const haloAlpha = Math.min(0.25, baseAlpha * 0.45);
+    const coreAlpha = baseAlpha;
+
+    for (let t = 0; t < this._tracks.length; t++) {
+      const track = this._tracks[t];
+      const [minLat, minLon, maxLat, maxLon] = track.bbox;
+      if (maxLat < s || minLat > n || maxLon < west || minLon > east) continue;
+
+      const pts = track.points;
+      if (pts.length < 2) continue;
+
+      ctx.beginPath();
+      let first = true;
+      for (let i = 0; i < pts.length; i++) {
+        const p = this._map.latLngToContainerPoint(pts[i]);
+        if (first) {
+          ctx.moveTo(p.x, p.y);
+          first = false;
+        } else {
+          ctx.lineTo(p.x, p.y);
+        }
+      }
+
+      // Outer glow
+      ctx.lineWidth = baseWidth * 2.2;
+      ctx.strokeStyle = `rgba(255,255,255,${haloAlpha})`;
+      ctx.stroke();
+
+      // Core line
+      ctx.lineWidth = baseWidth;
+      ctx.strokeStyle = `rgba(255,255,255,${coreAlpha})`;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Map accumulated density (red channel) through the thermal LUT
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const data = imgData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const v = data[i]; // R channel holds accumulated heat 0..255
+      if (v === 0) continue;
+      // Gamma curve to make 1-visit tracks clearly visible while preserving hot peaks
+      const mapped = Math.min(255, Math.round(Math.pow(v / 255, 0.72) * 255));
+      const lutIdx = mapped * 4;
+      data[i]     = THERMAL_LUT[lutIdx];
+      data[i + 1] = THERMAL_LUT[lutIdx + 1];
+      data[i + 2] = THERMAL_LUT[lutIdx + 2];
+      data[i + 3] = THERMAL_LUT[lutIdx + 3];
+    }
+    ctx.putImageData(imgData, 0, 0);
+  },
+});
+
+// Distance squared from point (px, py) to segment (ax, ay)-(bx, by) in pixel space
+function pointToSegmentDistSq(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  if (dx === 0 && dy === 0) {
+    return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+  }
+  let t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy);
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const cx = ax + t * dx;
+  const cy = ay + t * dy;
+  return (px - cx) * (px - cx) + (py - cy) * (py - cy);
+}
+
+// Application state
+let allTracks = [];
+let filteredTracks = [];
+let activeSports = new Set();
+let yearFrom = 2016;
+let yearTo = 2026;
+let currentBasemap = "dark";
+let clickMarker = null;
+let highlightPolyline = null;
+let selectedTrackId = null;
+
+// Initialize Leaflet map
+const map = L.map("map", {
+  zoomControl: false,
+  preferCanvas: true,
+}).setView([48.1351, 11.582], 10);
+
+L.control.zoom({ position: "bottomright" }).addTo(map);
+BASEMAPS.dark.addTo(map);
+
+const heatmapLayer = new TrackHeatmapLayer();
+heatmapLayer.addTo(map);
+
+// DOM elements
+const statsLine = document.getElementById("stats-line");
+const sportFiltersEl = document.getElementById("sport-filters");
+const yearFromEl = document.getElementById("year-from");
+const yearToEl = document.getElementById("year-to");
+const intensitySlider = document.getElementById("intensity-slider");
+const intensityVal = document.getElementById("intensity-val");
+const inspectorEl = document.getElementById("inspector");
+const inspectorTitle = document.getElementById("inspector-title");
+const inspectorSubtitle = document.getElementById("inspector-subtitle");
+const inspectorList = document.getElementById("inspector-list");
+const highlightBar = document.getElementById("highlight-bar");
+const highlightLabel = document.getElementById("highlight-label");
+
+function applyFilters() {
+  filteredTracks = allTracks.filter((t) => {
+    if (!activeSports.has(t.category)) return false;
+    const y = parseInt(t.date.slice(0, 4), 10);
+    return y >= yearFrom && y <= yearTo;
+  });
+
+  const totalKm = filteredTracks.reduce((acc, t) => acc + (t.distance_km || 0), 0);
+  statsLine.textContent = `${filteredTracks.length.toLocaleString()} tracks · ${Math.round(totalKm).toLocaleString()} km`;
+  heatmapLayer.setTracks(filteredTracks);
+}
+
+function fitToTracks(tracks) {
+  if (!tracks.length) return;
+  let minLat = 90, minLon = 180, maxLat = -90, maxLon = -180;
+  for (const t of tracks) {
+    if (t.bbox[0] < minLat) minLat = t.bbox[0];
+    if (t.bbox[1] < minLon) minLon = t.bbox[1];
+    if (t.bbox[2] > maxLat) maxLat = t.bbox[2];
+    if (t.bbox[3] > maxLon) maxLon = t.bbox[3];
+  }
+  map.fitBounds([[minLat, minLon], [maxLat, maxLon]], { padding: [40, 40] });
+}
+
+function renderSportChips() {
+  const counts = {};
+  for (const t of allTracks) {
+    counts[t.category] = (counts[t.category] || 0) + 1;
+  }
+
+  const ordered = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  sportFiltersEl.innerHTML = "";
+  for (const cat of ordered) {
+    const meta = SPORT_META[cat] || { label: cat, color: "#94a3b8" };
+    const chip = document.createElement("button");
+    chip.className = "chip active";
+    chip.dataset.sport = cat;
+    chip.innerHTML = `
+      <span class="chip-dot" style="background:${meta.color}"></span>
+      <span>${meta.label}</span>
+      <span class="chip-count">${counts[cat]}</span>
+    `;
+    chip.addEventListener("click", () => {
+      if (activeSports.has(cat)) {
+        activeSports.delete(cat);
+        chip.classList.remove("active");
+      } else {
+        activeSports.add(cat);
+        chip.classList.add("active");
+      }
+      applyFilters();
+    });
+    sportFiltersEl.appendChild(chip);
+  }
+}
+
+function populateYears() {
+  const years = [...new Set(allTracks.map((t) => parseInt(t.date.slice(0, 4), 10)))].sort();
+  if (!years.length) return;
+  yearFrom = years[0];
+  yearTo = years[years.length - 1];
+
+  yearFromEl.innerHTML = "";
+  yearToEl.innerHTML = "";
+  for (const y of years) {
+    const o1 = new Option(y, y, y === yearFrom, y === yearFrom);
+    const o2 = new Option(y, y, y === yearTo, y === yearTo);
+    yearFromEl.appendChild(o1);
+    yearToEl.appendChild(o2);
+  }
+}
+
+function clearHighlight() {
+  if (highlightPolyline) {
+    map.removeLayer(highlightPolyline);
+    highlightPolyline = null;
+  }
+  selectedTrackId = null;
+  highlightBar.classList.add("hidden");
+  document.querySelectorAll(".track-card.selected").forEach((el) => el.classList.remove("selected"));
+}
+
+function highlightTrack(track) {
+  clearHighlight();
+  selectedTrackId = track.id;
+  highlightPolyline = L.polyline(track.points, {
+    color: "#38bdf8",
+    weight: 4,
+    opacity: 0.95,
+  }).addTo(map);
+  highlightLabel.textContent = `${track.date} · ${track.name}`;
+  highlightBar.classList.remove("hidden");
+
+  const card = inspectorList.querySelector(`[data-track-id="${track.id}"]`);
+  if (card) card.classList.add("selected");
+}
+
+function inspectSection(latlng) {
+  const clickPt = map.latLngToContainerPoint(latlng);
+  const hitRadiusPx = 14;
+  const hitRadiusSq = hitRadiusPx * hitRadiusPx;
+
+  // Approximate degree padding for fast bbox prefilter
+  const p2 = map.containerPointToLatLng([clickPt.x + hitRadiusPx, clickPt.y - hitRadiusPx]);
+  const padLat = Math.abs(p2.lat - latlng.lat) * 1.5;
+  const padLon = Math.abs(p2.lng - latlng.lng) * 1.5;
+
+  const matches = [];
+  for (let i = 0; i < filteredTracks.length; i++) {
+    const track = filteredTracks[i];
+    const [minLat, minLon, maxLat, maxLon] = track.bbox;
+    if (
+      latlng.lat < minLat - padLat ||
+      latlng.lat > maxLat + padLat ||
+      latlng.lng < minLon - padLon ||
+      latlng.lng > maxLon + padLon
+    ) {
+      continue;
+    }
+
+    const pts = track.points;
+    let prev = map.latLngToContainerPoint(pts[0]);
+    let hit = false;
+    for (let j = 1; j < pts.length; j++) {
+      const curr = map.latLngToContainerPoint(pts[j]);
+      if (pointToSegmentDistSq(clickPt.x, clickPt.y, prev.x, prev.y, curr.x, curr.y) <= hitRadiusSq) {
+        hit = true;
+        break;
+      }
+      prev = curr;
+    }
+    if (hit) matches.push(track);
+  }
+
+  // Place marker at clicked spot
+  if (clickMarker) map.removeLayer(clickMarker);
+  clickMarker = L.circleMarker(latlng, {
+    radius: 7,
+    color: "#ffffff",
+    weight: 2,
+    fillColor: "#38bdf8",
+    fillOpacity: 0.85,
+  }).addTo(map);
+
+  // Sort newest first
+  matches.sort((a, b) => (b.time || b.date).localeCompare(a.time || a.date));
+
+  inspectorEl.classList.remove("hidden");
+  inspectorTitle.textContent = `${matches.length} ${matches.length === 1 ? "visit" : "visits"} at this section`;
+  inspectorSubtitle.textContent = `${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}`;
+
+  if (!matches.length) {
+    inspectorList.innerHTML = `<div class="empty-state">No visible tracks passed through this spot.<br>Try clicking directly on a highlighted trail or zooming in.</div>`;
+    return;
+  }
+
+  inspectorList.innerHTML = "";
+  for (const track of matches) {
+    const meta = SPORT_META[track.category] || { label: track.category, color: "#94a3b8" };
+    const card = document.createElement("div");
+    card.className = "track-card" + (track.id === selectedTrackId ? " selected" : "");
+    card.dataset.trackId = track.id;
+    const timeLabel = track.time && track.time.length >= 16 ? track.time.slice(11, 16) : "";
+    card.innerHTML = `
+      <div class="track-top">
+        <span class="track-date">${track.date}${timeLabel ? " · " + timeLabel : ""}</span>
+        <span class="sport-badge" style="background:${meta.color}">${meta.label}</span>
+      </div>
+      <div class="track-name">${escapeHtml(track.name)}</div>
+      <div class="track-meta">${track.distance_km.toFixed(1)} km · ${track.subtype.replace(/_/g, " ")}</div>
+    `;
+    card.addEventListener("click", () => {
+      if (selectedTrackId === track.id) {
+        clearHighlight();
+      } else {
+        highlightTrack(track);
+      }
+    });
+    inspectorList.appendChild(card);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// Event listeners
+map.on("click", (e) => inspectSection(e.latlng));
+
+document.getElementById("filter-all").addEventListener("click", () => {
+  document.querySelectorAll("#sport-filters .chip").forEach((c) => {
+    activeSports.add(c.dataset.sport);
+    c.classList.add("active");
+  });
+  applyFilters();
+});
+
+document.getElementById("filter-none").addEventListener("click", () => {
+  activeSports.clear();
+  document.querySelectorAll("#sport-filters .chip").forEach((c) => c.classList.remove("active"));
+  applyFilters();
+});
+
+yearFromEl.addEventListener("change", () => {
+  yearFrom = parseInt(yearFromEl.value, 10);
+  if (yearFrom > yearTo) {
+    yearTo = yearFrom;
+    yearToEl.value = yearTo;
+  }
+  applyFilters();
+});
+
+yearToEl.addEventListener("change", () => {
+  yearTo = parseInt(yearToEl.value, 10);
+  if (yearTo < yearFrom) {
+    yearFrom = yearTo;
+    yearFromEl.value = yearFrom;
+  }
+  applyFilters();
+});
+
+intensitySlider.addEventListener("input", () => {
+  const val = parseFloat(intensitySlider.value);
+  intensityVal.textContent = `${val.toFixed(1)}×`;
+  heatmapLayer.setIntensity(val);
+});
+
+document.querySelectorAll(".seg-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.basemap;
+    if (key === currentBasemap) return;
+    map.removeLayer(BASEMAPS[currentBasemap]);
+    BASEMAPS[key].addTo(map);
+    currentBasemap = key;
+    document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+  });
+});
+
+document.getElementById("fit-bounds").addEventListener("click", () => fitToTracks(filteredTracks));
+
+document.getElementById("toggle-controls").addEventListener("click", (e) => {
+  const panel = document.getElementById("controls");
+  panel.classList.toggle("collapsed");
+  e.target.textContent = panel.classList.contains("collapsed") ? "▸" : "▾";
+});
+
+document.getElementById("close-inspector").addEventListener("click", () => {
+  inspectorEl.classList.add("hidden");
+  clearHighlight();
+  if (clickMarker) {
+    map.removeLayer(clickMarker);
+    clickMarker = null;
+  }
+});
+
+document.getElementById("clear-highlight").addEventListener("click", clearHighlight);
+
+// Load tracks data
+fetch("data/tracks.json")
+  .then((r) => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  })
+  .then((data) => {
+    allTracks = data.tracks || [];
+    for (const t of allTracks) activeSports.add(t.category);
+    renderSportChips();
+    populateYears();
+    applyFilters();
+
+    // Zoom to the densest cluster (median lat/lon of tracks) so distant vacation tracks don't zoom out to the whole world
+    if (allTracks.length) {
+      const lats = allTracks.map((t) => (t.bbox[0] + t.bbox[2]) / 2).sort((a, b) => a - b);
+      const lons = allTracks.map((t) => (t.bbox[1] + t.bbox[3]) / 2).sort((a, b) => a - b);
+      const medLat = lats[Math.floor(lats.length / 2)];
+      const medLon = lons[Math.floor(lons.length / 2)];
+      map.setView([medLat, medLon], 11);
+    }
+  })
+  .catch((err) => {
+    statsLine.textContent = `Failed to load tracks: ${err.message}`;
+    console.error(err);
+  });

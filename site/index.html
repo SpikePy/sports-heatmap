@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sports Heatmap — Garmin Activities</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="map"></div>
+
+  <!-- Left Floating Controls -->
+  <aside id="controls" class="panel">
+    <div class="panel-header">
+      <div>
+        <h1>Sports Heatmap</h1>
+        <p id="stats-line" class="muted">Loading tracks…</p>
+      </div>
+      <button id="toggle-controls" class="icon-btn" title="Collapse panel" aria-label="Collapse panel">▾</button>
+    </div>
+
+    <div id="controls-body">
+      <section class="control-section">
+        <div class="section-row">
+          <span class="section-label">Activities</span>
+          <div class="quick-actions">
+            <button id="filter-all" class="link-btn">All</button>
+            <button id="filter-none" class="link-btn">None</button>
+          </div>
+        </div>
+        <div id="sport-filters" class="chip-grid"></div>
+      </section>
+
+      <section class="control-section">
+        <span class="section-label">Date Range</span>
+        <div class="year-row">
+          <select id="year-from" aria-label="From year"></select>
+          <span class="muted">to</span>
+          <select id="year-to" aria-label="To year"></select>
+        </div>
+      </section>
+
+      <section class="control-section">
+        <div class="section-row">
+          <span class="section-label">Heat Intensity</span>
+          <span id="intensity-val" class="muted">1.0×</span>
+        </div>
+        <input id="intensity-slider" type="range" min="0.3" max="3.0" step="0.1" value="1.0" />
+        <div class="legend">
+          <span>Seldom</span>
+          <div class="legend-bar"></div>
+          <span>Frequent</span>
+        </div>
+      </section>
+
+      <section class="control-section">
+        <span class="section-label">Base Map</span>
+        <div class="basemap-row">
+          <button class="seg-btn active" data-basemap="dark">Dark</button>
+          <button class="seg-btn" data-basemap="osm">OSM</button>
+          <button class="seg-btn" data-basemap="topo">Topo</button>
+        </div>
+      </section>
+
+      <div class="footer-actions">
+        <button id="fit-bounds" class="primary-btn">Fit to Visible Tracks</button>
+      </div>
+      <p class="hint">Tip: Click any highlighted trail on the map to see when you were there and which tracks passed through.</p>
+    </div>
+  </aside>
+
+  <!-- Right Section Inspector Drawer -->
+  <aside id="inspector" class="panel inspector hidden">
+    <div class="panel-header">
+      <div>
+        <h2 id="inspector-title">Section Visits</h2>
+        <p id="inspector-subtitle" class="muted"></p>
+      </div>
+      <button id="close-inspector" class="icon-btn" title="Close" aria-label="Close">✕</button>
+    </div>
+
+    <div id="highlight-bar" class="highlight-bar hidden">
+      <span id="highlight-label"></span>
+      <button id="clear-highlight" class="link-btn">Clear</button>
+    </div>
+
+    <div id="inspector-list" class="track-list"></div>
+  </aside>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="app.js"></script>
+</body>
+</html>
