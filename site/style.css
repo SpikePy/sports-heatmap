@@ -383,6 +383,10 @@ input[type="range"] {
   margin-right: 16px !important;
 }
 
+.osm-dark-tiles {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(70%);
+}
+
 @media (max-width: 720px) {
   #controls {
     width: calc(100vw - 32px);
