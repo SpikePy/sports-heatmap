@@ -154,6 +154,11 @@ def download_all_gpx(
     print(f"  Failed:           {failed}")
 
 
+def default_data_path(subpath: str, fallback: str) -> Path:
+    data_dir = os.environ.get("DATA_DIR")
+    return Path(data_dir) / subpath if data_dir else Path(fallback)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Download all GPX tracks from your Garmin Connect account."
@@ -162,14 +167,14 @@ def main() -> int:
         "-o",
         "--output-dir",
         type=Path,
-        default=Path("gpx"),
-        help="Directory to save GPX files (default: ./gpx)",
+        default=default_data_path("gpx", "gpx"),
+        help="Directory to save GPX files (default: $DATA_DIR/gpx or ./gpx)",
     )
     parser.add_argument(
         "--tokens-dir",
         type=Path,
-        default=Path(".garmin_tokens"),
-        help="Directory to cache Garmin session tokens (default: ./.garmin_tokens)",
+        default=default_data_path(".garmin_tokens", ".garmin_tokens"),
+        help="Directory to cache Garmin session tokens (default: $DATA_DIR/.garmin_tokens or ./.garmin_tokens)",
     )
     parser.add_argument(
         "--delay",

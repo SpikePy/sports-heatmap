@@ -1,6 +1,7 @@
 .venv/
 .garmin_tokens/
 gpx/
+data/
 site/data/tracks.json
 __pycache__/
 *.pyc

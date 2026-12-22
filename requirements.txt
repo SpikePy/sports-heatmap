@@ -1,1 +1,2 @@
 garminconnect>=0.2.25
+croniter>=2.0.0

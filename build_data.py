@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """Preprocess Garmin GPX files into a compact JSON dataset for the heatmap website."""
 
+import argparse
 import json
 import math
+import os
 import re
 import time
 from pathlib import Path
 
-GPX_DIR = Path("gpx")
-OUT_FILE = Path("site/data/tracks.json")
+
+def default_data_path(subpath: str, fallback: str) -> Path:
+    data_dir = os.environ.get("DATA_DIR")
+    return Path(data_dir) / subpath if data_dir else Path(fallback)
+
+
+GPX_DIR = default_data_path("gpx", "gpx")
+OUT_FILE = default_data_path("tracks.json", "site/data/tracks.json")
 
 CATEGORY_MAP = {
     "cycling": "biking",
@@ -136,10 +144,26 @@ def process_gpx(path: Path) -> dict | None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Preprocess Garmin GPX files into a compact JSON dataset."
+    )
+    parser.add_argument(
+        "--gpx-dir",
+        type=Path,
+        default=GPX_DIR,
+        help="Directory containing .gpx files (default: $DATA_DIR/gpx or ./gpx)",
+    )
+    parser.add_argument(
+        "--out-file",
+        type=Path,
+        default=OUT_FILE,
+        help="Output tracks JSON path (default: $DATA_DIR/tracks.json or ./site/data/tracks.json)",
+    )
+    args = parser.parse_args()
+
     t0 = time.time()
-    files = sorted(GPX_DIR.glob("*.gpx"), reverse=True)
+    files = sorted(args.gpx_dir.glob("*.gpx"), reverse=True)
     tracks = []
-    total_raw_pts = 0
     total_simp_pts = 0
 
     for i, path in enumerate(files, 1):
@@ -150,17 +174,17 @@ def main() -> None:
         if i % 200 == 0 or i == len(files):
             print(f"Processed {i}/{len(files)} GPX files...")
 
-    OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    args.out_file.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "count": len(tracks),
         "tracks": tracks,
     }
-    OUT_FILE.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    size_mb = OUT_FILE.stat().st_size / (1024 * 1024)
+    args.out_file.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    size_mb = args.out_file.stat().st_size / (1024 * 1024)
     print(
         f"Done in {time.time() - t0:.1f}s: {len(tracks)} tracks, "
-        f"{total_simp_pts:,} simplified points -> {OUT_FILE} ({size_mb:.2f} MB)"
+        f"{total_simp_pts:,} simplified points -> {args.out_file} ({size_mb:.2f} MB)"
     )
 
 

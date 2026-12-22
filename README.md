@@ -16,7 +16,69 @@ An interactive OpenStreetMap thermal heatmap for your Garmin Connect GPS activit
   - **Click-to-Inspect**: Click any section on the map to see a chronological list of every visit and track that passed through that spot, and click any track to highlight its full route.
   - **Multiple Base Maps**: Switch between Dark (CSS-filtered OpenStreetMap, no API key required), OSM Standard, OpenTopoMap, and Google Maps (Streets, Satellite Hybrid, Terrain).
 
-## Setup
+## Docker Usage
+
+Pre-built images are published to Docker Hub as **`spikepy/sports-heatmap`** without any GPX files or Garmin credentials baked in. All personal data is stored in a mounted `/data` volume (`gpx/`, `.garmin_tokens/`, and `tracks.json`).
+
+### 1. Download your Garmin GPX tracks & build the dataset
+
+```bash
+docker run -it --rm -v "$(pwd)/data:/data" spikepy/sports-heatmap sync
+```
+
+(Or run `download` and `build` separately; pass `--limit 5` to test with your 5 most recent activities.)
+
+### 2. Start the web server (with automatic scheduled GPX sync)
+
+```bash
+docker run -d \
+  --name sports-heatmap \
+  -p 8000:8000 \
+  -e TZ=Europe/Berlin \
+  -e SYNC_CRON="0 3 * * *" \
+  -v "$(pwd)/data:/data" \
+  --restart unless-stopped \
+  spikepy/sports-heatmap
+```
+
+Or using Docker Compose (`docker-compose.yml`):
+
+```bash
+docker compose up -d
+```
+
+Then open **http://localhost:8000** in your browser.
+
+### Scheduled Automatic Sync (`SYNC_CRON`)
+
+While the container is running, an integrated cron scheduler (`sync_scheduler.py`) automatically downloads new GPX tracks from Garmin Connect (using the cached session tokens in `/data/.garmin_tokens`) and rebuilds `/data/tracks.json`.
+
+- **Default schedule:** `0 3 * * *` (once daily at 03:00 in the container's `TZ` timezone).
+- **Syntax:** Standard 5-field cron expression (`minute hour day-of-month month day-of-week`) or aliases like `@daily`, `@hourly`, `@weekly`.
+  - Examples:
+    - `0 3 * * *` — daily at 03:00
+    - `0 */6 * * *` — every 6 hours
+    - `30 20 * * 0` — every Sunday at 20:30
+    - `off` or `""` — disable automatic sync
+
+### Environment Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `SYNC_CRON` | `0 3 * * *` | Cron expression for automatic Garmin GPX sync & dataset rebuild (`off` / `""` to disable) |
+| `TZ` | `UTC` | Timezone used for `SYNC_CRON` schedules and log timestamps (e.g. `Europe/Berlin`) |
+| `AUTO_BUILD` | `1` | Build `/data/tracks.json` on startup if missing and `/data/gpx` contains `.gpx` files |
+| `DATA_DIR` | `/data` | Directory inside the container for `gpx/`, `.garmin_tokens/`, and `tracks.json` |
+| `PORT` | `8000` | HTTP port inside the container |
+| `HOST` | `0.0.0.0` | Bind address inside the container |
+
+### Automatic Docker Hub Builds (GitHub Actions)
+
+Pushes to `main` and `v*` tags automatically build and push multi-arch images (`linux/amd64`, `linux/arm64`) via [.github/workflows/docker-publish.yml](.github/workflows/docker-publish.yml). Configure these repository secrets in GitHub:
+- `DOCKERHUB_USERNAME` (e.g. `spikepy`)
+- `DOCKERHUB_TOKEN` (Docker Hub Personal Access Token)
+
+## Local Setup (without Docker)
 
 ### 1. Create a virtual environment & install dependencies
 
@@ -67,4 +129,4 @@ Then reload the page.
 
 ## Privacy
 
-Personal GPS files (`gpx/`), generated track coordinates (`site/data/tracks.json`), and Garmin session tokens (`.garmin_tokens/`) are excluded via `.gitignore` and are never committed to Git.
+Personal GPS files (`gpx/`, `data/`), generated track coordinates (`site/data/tracks.json`), and Garmin session tokens (`.garmin_tokens/`) are excluded via `.gitignore` and `.dockerignore` and are never committed to Git or baked into Docker images.

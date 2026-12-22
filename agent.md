@@ -87,6 +87,21 @@ python3 serve.py
 ```
 Serves `site/` at `http://127.0.0.1:8000` and automatically opens a tab in the default browser (supports `--port`, `--host`, and `--no-browser`).
 
+### 5. Docker
+```bash
+# Build locally
+docker build -t spikepy/sports-heatmap:latest .
+
+# Sync Garmin tracks + build dataset using host ./data volume
+docker run -it --rm -v "$(pwd)/data:/data" spikepy/sports-heatmap:latest sync
+
+# Serve web UI on port 8000
+docker run -p 8000:8000 -v "$(pwd)/data:/data" spikepy/sports-heatmap:latest
+```
+- `DATA_DIR=/data` is set in the container so GPX files (`/data/gpx`), tokens (`/data/.garmin_tokens`), and `/data/tracks.json` stay strictly outside the image.
+- `.dockerignore` excludes `gpx/`, `.garmin_tokens/`, `data/`, `site/data/`, `.env`, and `.venv/`.
+- `.github/workflows/docker-publish.yml` builds and pushes `spikepy/sports-heatmap` on pushes to `main` (requires `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` GitHub secrets).
+
 ---
 
 ## Guidelines for AI Agents
