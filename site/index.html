@@ -38,11 +38,20 @@
       </section>
 
       <section class="control-section">
-        <span class="section-label">Date Range</span>
-        <div class="year-row">
-          <select id="year-from" aria-label="From year"></select>
+        <div class="section-row">
+          <span class="section-label">Date Range</span>
+          <button id="date-reset" class="link-btn">Reset</button>
+        </div>
+        <div class="date-labels">
+          <span id="date-from-label">—</span>
           <span class="muted">to</span>
-          <select id="year-to" aria-label="To year"></select>
+          <span id="date-to-label">—</span>
+        </div>
+        <div class="range-slider">
+          <div class="range-track"></div>
+          <div id="date-range-fill" class="range-fill"></div>
+          <input id="date-from" class="range-input" type="range" min="0" max="0" value="0" aria-label="Start date" />
+          <input id="date-to" class="range-input" type="range" min="0" max="0" value="0" aria-label="End date" />
         </div>
       </section>
 

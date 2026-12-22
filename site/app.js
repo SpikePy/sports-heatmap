@@ -216,12 +216,23 @@ function pointToSegmentDistSq(px, py, ax, ay, bx, by) {
 let allTracks = [];
 let filteredTracks = [];
 let activeSports = new Set();
-let yearFrom = 2016;
-let yearTo = 2026;
+let minDay = 0;
+let maxDay = 0;
+let dateFromDay = 0;
+let dateToDay = 0;
+let filterRafId = null;
 let currentBasemap = "dark";
 let clickMarker = null;
 let highlightPolyline = null;
 let selectedTrackId = null;
+
+function parseDateDay(dateStr) {
+  return Math.floor(Date.parse(`${dateStr}T00:00:00Z`) / 86400000);
+}
+
+function formatDateDay(day) {
+  return new Date(day * 86400000).toISOString().slice(0, 10);
+}
 
 // Initialize Leaflet map
 const map = L.map("map", {
@@ -238,8 +249,11 @@ heatmapLayer.addTo(map);
 // DOM elements
 const statsLine = document.getElementById("stats-line");
 const sportFiltersEl = document.getElementById("sport-filters");
-const yearFromEl = document.getElementById("year-from");
-const yearToEl = document.getElementById("year-to");
+const dateFromEl = document.getElementById("date-from");
+const dateToEl = document.getElementById("date-to");
+const dateFromLabelEl = document.getElementById("date-from-label");
+const dateToLabelEl = document.getElementById("date-to-label");
+const dateRangeFillEl = document.getElementById("date-range-fill");
 const intensitySlider = document.getElementById("intensity-slider");
 const intensityVal = document.getElementById("intensity-val");
 const inspectorEl = document.getElementById("inspector");
@@ -252,13 +266,20 @@ const highlightLabel = document.getElementById("highlight-label");
 function applyFilters() {
   filteredTracks = allTracks.filter((t) => {
     if (!activeSports.has(t.category)) return false;
-    const y = parseInt(t.date.slice(0, 4), 10);
-    return y >= yearFrom && y <= yearTo;
+    return t._day >= dateFromDay && t._day <= dateToDay;
   });
 
   const totalKm = filteredTracks.reduce((acc, t) => acc + (t.distance_km || 0), 0);
   statsLine.textContent = `${filteredTracks.length.toLocaleString()} tracks · ${Math.round(totalKm).toLocaleString()} km`;
   heatmapLayer.setTracks(filteredTracks);
+}
+
+function scheduleApplyFilters() {
+  if (filterRafId !== null) return;
+  filterRafId = requestAnimationFrame(() => {
+    filterRafId = null;
+    applyFilters();
+  });
 }
 
 function fitToTracks(tracks) {
@@ -305,20 +326,43 @@ function renderSportChips() {
   }
 }
 
-function populateYears() {
-  const years = [...new Set(allTracks.map((t) => parseInt(t.date.slice(0, 4), 10)))].sort();
-  if (!years.length) return;
-  yearFrom = years[0];
-  yearTo = years[years.length - 1];
+function updateDateSliderUI() {
+  if (!allTracks.length) return;
+  dateFromLabelEl.textContent = formatDateDay(dateFromDay);
+  dateToLabelEl.textContent = formatDateDay(dateToDay);
 
-  yearFromEl.innerHTML = "";
-  yearToEl.innerHTML = "";
-  for (const y of years) {
-    const o1 = new Option(y, y, y === yearFrom, y === yearFrom);
-    const o2 = new Option(y, y, y === yearTo, y === yearTo);
-    yearFromEl.appendChild(o1);
-    yearToEl.appendChild(o2);
+  const span = maxDay - minDay;
+  const leftPct = span > 0 ? ((dateFromDay - minDay) / span) * 100 : 0;
+  const rightPct = span > 0 ? ((dateToDay - minDay) / span) * 100 : 100;
+  dateRangeFillEl.style.left = `${leftPct}%`;
+  dateRangeFillEl.style.width = `${Math.max(0, rightPct - leftPct)}%`;
+
+  // Keep the start thumb grabbable when both thumbs meet at the right edge
+  dateFromEl.style.zIndex = dateFromDay >= maxDay - 1 ? 5 : 3;
+  dateToEl.style.zIndex = 4;
+}
+
+function populateDateRange() {
+  if (!allTracks.length) return;
+  minDay = Infinity;
+  maxDay = -Infinity;
+  for (const t of allTracks) {
+    t._day = parseDateDay(t.date);
+    if (t._day < minDay) minDay = t._day;
+    if (t._day > maxDay) maxDay = t._day;
   }
+  dateFromDay = minDay;
+  dateToDay = maxDay;
+
+  dateFromEl.min = minDay;
+  dateFromEl.max = maxDay;
+  dateFromEl.value = dateFromDay;
+
+  dateToEl.min = minDay;
+  dateToEl.max = maxDay;
+  dateToEl.value = dateToDay;
+
+  updateDateSliderUI();
 }
 
 function clearHighlight() {
@@ -456,21 +500,35 @@ document.getElementById("filter-none").addEventListener("click", () => {
   applyFilters();
 });
 
-yearFromEl.addEventListener("change", () => {
-  yearFrom = parseInt(yearFromEl.value, 10);
-  if (yearFrom > yearTo) {
-    yearTo = yearFrom;
-    yearToEl.value = yearTo;
+dateFromEl.addEventListener("input", () => {
+  let val = parseInt(dateFromEl.value, 10);
+  if (val > dateToDay) {
+    val = dateToDay;
+    dateFromEl.value = val;
   }
-  applyFilters();
+  dateFromDay = val;
+  updateDateSliderUI();
+  scheduleApplyFilters();
 });
 
-yearToEl.addEventListener("change", () => {
-  yearTo = parseInt(yearToEl.value, 10);
-  if (yearTo < yearFrom) {
-    yearFrom = yearTo;
-    yearFromEl.value = yearFrom;
+dateToEl.addEventListener("input", () => {
+  let val = parseInt(dateToEl.value, 10);
+  if (val < dateFromDay) {
+    val = dateFromDay;
+    dateToEl.value = val;
   }
+  dateToDay = val;
+  updateDateSliderUI();
+  scheduleApplyFilters();
+});
+
+document.getElementById("date-reset").addEventListener("click", () => {
+  if (!allTracks.length) return;
+  dateFromDay = minDay;
+  dateToDay = maxDay;
+  dateFromEl.value = dateFromDay;
+  dateToEl.value = dateToDay;
+  updateDateSliderUI();
   applyFilters();
 });
 
@@ -520,7 +578,7 @@ fetch("data/tracks.json")
     allTracks = data.tracks || [];
     for (const t of allTracks) activeSports.add(t.category);
     renderSportChips();
-    populateYears();
+    populateDateRange();
     applyFilters();
 
     // Zoom to the densest cluster (median lat/lon of tracks) so distant vacation tracks don't zoom out to the whole world
