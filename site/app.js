@@ -234,6 +234,14 @@ function formatDateDay(day) {
   return new Date(day * 86400000).toISOString().slice(0, 10);
 }
 
+function getTodayDay() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return parseDateDay(`${y}-${m}-${d}`);
+}
+
 // Initialize Leaflet map
 const map = L.map("map", {
   zoomControl: false,
@@ -345,12 +353,16 @@ function updateDateSliderUI() {
 function populateDateRange() {
   if (!allTracks.length) return;
   minDay = Infinity;
-  maxDay = -Infinity;
+  let maxTrackDay = -Infinity;
   for (const t of allTracks) {
     t._day = parseDateDay(t.date);
+    if (Number.isNaN(t._day)) continue;
     if (t._day < minDay) minDay = t._day;
-    if (t._day > maxDay) maxDay = t._day;
+    if (t._day > maxTrackDay) maxTrackDay = t._day;
   }
+  const todayDay = getTodayDay();
+  if (!Number.isFinite(minDay)) minDay = todayDay;
+  maxDay = Math.max(maxTrackDay, todayDay);
   dateFromDay = minDay;
   dateToDay = maxDay;
 

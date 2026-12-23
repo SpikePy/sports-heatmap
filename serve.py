@@ -27,6 +27,10 @@ class HeatmapRequestHandler(http.server.SimpleHTTPRequestHandler):
             return str(self._tracks_file)
         return super().translate_path(path)
 
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
 
 def main() -> None:
     default_host = os.environ.get("HOST", "127.0.0.1")
