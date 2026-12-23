@@ -79,6 +79,11 @@ function buildThermalLUT() {
 
 const THERMAL_LUT = buildThermalLUT();
 
+function getTrackSegments(track) {
+  if (track.segments) return track.segments;
+  return track.points && track.points.length >= 2 ? [track.points] : [];
+}
+
 // Custom Leaflet Canvas Layer that accumulates track density and applies thermal coloring
 const TrackHeatmapLayer = L.Layer.extend({
   initialize() {
@@ -158,14 +163,18 @@ const TrackHeatmapLayer = L.Layer.extend({
       const [minLat, minLon, maxLat, maxLon] = track.bbox;
       if (maxLat < s || minLat > n || maxLon < west || minLon > east) continue;
 
-      const pts = track.points;
-      if (pts.length < 2) continue;
+      const segments = getTrackSegments(track);
+      if (!segments.length) continue;
 
       ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const p = this._map.latLngToContainerPoint(pts[i]);
-        if (i === 0) ctx.moveTo(p.x, p.y);
-        else ctx.lineTo(p.x, p.y);
+      for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+        const pts = segments[sIdx];
+        if (pts.length < 2) continue;
+        for (let i = 0; i < pts.length; i++) {
+          const p = this._map.latLngToContainerPoint(pts[i]);
+          if (i === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        }
       }
 
       // Soft outer halo
@@ -398,7 +407,7 @@ function clearHighlight() {
 function highlightTrack(track) {
   clearHighlight();
   selectedTrackId = track.id;
-  highlightPolyline = L.polyline(track.points, {
+  highlightPolyline = L.polyline(getTrackSegments(track), {
     color: "#38bdf8",
     weight: 4,
     opacity: 0.95,
@@ -433,16 +442,20 @@ function inspectSection(latlng) {
       continue;
     }
 
-    const pts = track.points;
-    let prev = map.latLngToContainerPoint(pts[0]);
+    const segments = getTrackSegments(track);
     let hit = false;
-    for (let j = 1; j < pts.length; j++) {
-      const curr = map.latLngToContainerPoint(pts[j]);
-      if (pointToSegmentDistSq(clickPt.x, clickPt.y, prev.x, prev.y, curr.x, curr.y) <= hitRadiusSq) {
-        hit = true;
-        break;
+    for (let sIdx = 0; sIdx < segments.length && !hit; sIdx++) {
+      const pts = segments[sIdx];
+      if (pts.length < 2) continue;
+      let prev = map.latLngToContainerPoint(pts[0]);
+      for (let j = 1; j < pts.length; j++) {
+        const curr = map.latLngToContainerPoint(pts[j]);
+        if (pointToSegmentDistSq(clickPt.x, clickPt.y, prev.x, prev.y, curr.x, curr.y) <= hitRadiusSq) {
+          hit = true;
+          break;
+        }
+        prev = curr;
       }
-      prev = curr;
     }
     if (hit) matches.push(track);
   }
