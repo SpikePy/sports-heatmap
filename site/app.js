@@ -221,19 +221,60 @@ function pointToSegmentDistSq(px, py, ax, ay, bx, by) {
   return (px - cx) * (px - cx) + (py - cy) * (py - cy);
 }
 
+const SETTINGS_KEY = "sports-heatmap:settings:v1";
+const INTENSITY_MIN = 0.1;
+const INTENSITY_MAX = 1.0;
+
+function loadSavedSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function formatIntensity(val) {
+  return val.toFixed(2).replace(/0$/, "");
+}
+
+function clampIntensity(val) {
+  return Math.max(INTENSITY_MIN, Math.min(INTENSITY_MAX, val));
+}
+
+const savedSettings = loadSavedSettings();
+
 // Application state
 let allTracks = [];
 let filteredTracks = [];
 let activeSports = new Set();
+let disabledSports = new Set(Array.isArray(savedSettings.disabledSports) ? savedSettings.disabledSports : []);
 let minDay = 0;
 let maxDay = 0;
 let dateFromDay = 0;
 let dateToDay = 0;
 let filterRafId = null;
-let currentBasemap = "dark";
+let currentBasemap =
+  typeof savedSettings.basemap === "string" && BASEMAPS[savedSettings.basemap]
+    ? savedSettings.basemap
+    : "dark";
 let clickMarker = null;
 let highlightPolyline = null;
 let selectedTrackId = null;
+
+function saveSettings() {
+  try {
+    const payload = {
+      basemap: currentBasemap,
+      intensity: heatmapLayer._intensity,
+      disabledSports: [...disabledSports],
+      controlsCollapsed: document.getElementById("controls").classList.contains("collapsed"),
+    };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota / private-mode errors
+  }
+}
 
 function parseDateDay(dateStr) {
   return Math.floor(Date.parse(`${dateStr}T00:00:00Z`) / 86400000);
@@ -258,7 +299,7 @@ const map = L.map("map", {
 }).setView([48.1351, 11.582], 10);
 
 L.control.zoom({ position: "bottomright" }).addTo(map);
-BASEMAPS.dark.addTo(map);
+BASEMAPS[currentBasemap].addTo(map);
 
 const heatmapLayer = new TrackHeatmapLayer();
 heatmapLayer.addTo(map);
@@ -281,6 +322,21 @@ const highlightBar = document.getElementById("highlight-bar");
 const highlightLabel = document.getElementById("highlight-label");
 const syncBtn = document.getElementById("sync-garmin");
 const syncStatusEl = document.getElementById("sync-status");
+
+// Apply restored non-date UI settings
+document.querySelectorAll(".seg-btn").forEach((b) => {
+  b.classList.toggle("active", b.dataset.basemap === currentBasemap);
+});
+if (typeof savedSettings.intensity === "number" && !Number.isNaN(savedSettings.intensity)) {
+  const restored = clampIntensity(savedSettings.intensity);
+  intensitySlider.value = restored;
+  intensityInput.value = formatIntensity(restored);
+  heatmapLayer.setIntensity(restored);
+}
+if (savedSettings.controlsCollapsed) {
+  document.getElementById("controls").classList.add("collapsed");
+  document.getElementById("toggle-controls").textContent = "▸";
+}
 
 function applyFilters() {
   filteredTracks = allTracks.filter((t) => {
@@ -334,11 +390,14 @@ function renderSportChips() {
     chip.addEventListener("click", () => {
       if (activeSports.has(cat)) {
         activeSports.delete(cat);
+        disabledSports.add(cat);
         chip.classList.remove("active");
       } else {
         activeSports.add(cat);
+        disabledSports.delete(cat);
         chip.classList.add("active");
       }
+      saveSettings();
       applyFilters();
     });
     sportFiltersEl.appendChild(chip);
@@ -522,16 +581,22 @@ function escapeHtml(str) {
 map.on("click", (e) => inspectSection(e.latlng));
 
 document.getElementById("filter-all").addEventListener("click", () => {
+  disabledSports.clear();
   document.querySelectorAll("#sport-filters .chip").forEach((c) => {
     activeSports.add(c.dataset.sport);
     c.classList.add("active");
   });
+  saveSettings();
   applyFilters();
 });
 
 document.getElementById("filter-none").addEventListener("click", () => {
   activeSports.clear();
-  document.querySelectorAll("#sport-filters .chip").forEach((c) => c.classList.remove("active"));
+  document.querySelectorAll("#sport-filters .chip").forEach((c) => {
+    disabledSports.add(c.dataset.sport);
+    c.classList.remove("active");
+  });
+  saveSettings();
   applyFilters();
 });
 
@@ -604,21 +669,23 @@ document.getElementById("date-reset").addEventListener("click", () => {
 });
 
 intensitySlider.addEventListener("input", () => {
-  const val = parseFloat(intensitySlider.value);
-  intensityInput.value = val.toFixed(1);
+  const val = clampIntensity(parseFloat(intensitySlider.value));
+  intensityInput.value = formatIntensity(val);
   heatmapLayer.setIntensity(val);
+  saveSettings();
 });
 
 intensityInput.addEventListener("change", () => {
   const parsed = parseFloat(intensityInput.value.replace(",", "."));
   if (Number.isNaN(parsed)) {
-    intensityInput.value = heatmapLayer._intensity.toFixed(1);
+    intensityInput.value = formatIntensity(heatmapLayer._intensity);
     return;
   }
-  const clamped = Math.max(0.1, Math.min(10.0, parsed));
-  intensityInput.value = Number.isInteger(clamped * 10) ? clamped.toFixed(1) : String(clamped);
-  intensitySlider.value = Math.max(0.3, Math.min(3.0, clamped));
+  const clamped = clampIntensity(parsed);
+  intensityInput.value = formatIntensity(clamped);
+  intensitySlider.value = clamped;
   heatmapLayer.setIntensity(clamped);
+  saveSettings();
 });
 
 document.querySelectorAll(".seg-btn").forEach((btn) => {
@@ -629,6 +696,7 @@ document.querySelectorAll(".seg-btn").forEach((btn) => {
     BASEMAPS[key].addTo(map);
     currentBasemap = key;
     document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    saveSettings();
   });
 });
 
@@ -638,6 +706,7 @@ document.getElementById("toggle-controls").addEventListener("click", (e) => {
   const panel = document.getElementById("controls");
   panel.classList.toggle("collapsed");
   e.target.textContent = panel.classList.contains("collapsed") ? "▸" : "▾";
+  saveSettings();
 });
 
 document.getElementById("close-inspector").addEventListener("click", () => {
@@ -675,17 +744,14 @@ function loadTracks({ recenter = false } = {}) {
       const prevAtMin = dateFromDay === minDay;
 
       allTracks = data.tracks || [];
-      if (prevEmpty) {
-        for (const t of allTracks) activeSports.add(t.category);
-      } else {
-        for (const t of allTracks) {
-          if (!document.querySelector(`#sport-filters .chip[data-sport="${t.category}"]`)) {
-            activeSports.add(t.category);
-          }
+      activeSports.clear();
+      for (const t of allTracks) {
+        if (!disabledSports.has(t.category)) {
+          activeSports.add(t.category);
         }
       }
       renderSportChips();
-      // Preserve previously deselected sports on reload
+      // Sync chip active state with restored/current activeSports
       document.querySelectorAll("#sport-filters .chip").forEach((c) => {
         c.classList.toggle("active", activeSports.has(c.dataset.sport));
       });
