@@ -67,6 +67,7 @@ While the container is running, an integrated scheduler (`sync_scheduler.py`) au
 | Variable | Default | Description |
 | --- | --- | --- |
 | `SYNC_ON_START` | `1` | Run a background Garmin GPX sync & rebuild on container startup if credentials/tokens exist (`0` / `off` to disable) |
+| `SYNC_PRUNE` | `1` | Remove local `.gpx` files that were deleted on Garmin Connect after a complete listing (`0` / `off` to keep deleted tracks) |
 | `SYNC_CRON` | `0 3 * * *` | Cron expression for automatic Garmin GPX sync & dataset rebuild (`off` / `""` to disable) |
 | `TZ` | `UTC` | Timezone used for `SYNC_CRON` schedules and log timestamps (e.g. `Europe/Berlin`) |
 | `AUTO_BUILD` | `1` | Build `/data/tracks.json` on startup if missing and `/data/gpx` contains `.gpx` files |

@@ -47,16 +47,23 @@ def authenticate(tokens_dir: Path) -> Garmin:
     return client
 
 
-def existing_activity_ids(output_dir: Path) -> set[str]:
-    ids: set[str] = set()
+def existing_activity_files(output_dir: Path) -> dict[str, list[Path]]:
+    files: dict[str, list[Path]] = {}
     if not output_dir.exists():
-        return ids
+        return files
     for path in output_dir.glob("*.gpx"):
         # Filenames end with _<activity_id>.gpx
         match = re.search(r"_(\d+)\.gpx$", path.name)
         if match:
-            ids.add(match.group(1))
-    return ids
+            files.setdefault(match.group(1), []).append(path)
+    return files
+
+
+def env_bool(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in {"", "0", "false", "off", "no", "disabled"}
 
 
 def download_all_gpx(
@@ -65,9 +72,11 @@ def download_all_gpx(
     batch_size: int = 100,
     delay: float = 0.5,
     max_activities: int | None = None,
+    prune: bool = True,
 ) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
-    already_downloaded = existing_activity_ids(output_dir)
+    existing_files = existing_activity_files(output_dir)
+    already_downloaded = set(existing_files)
     if already_downloaded:
         print(f"Found {len(already_downloaded)} already-downloaded GPX files in {output_dir}")
 
@@ -76,12 +85,16 @@ def download_all_gpx(
     skipped_existing = 0
     skipped_no_gps = 0
     failed = 0
+    pruned = 0
     processed = 0
+    seen_ids: set[str] = set()
+    completed_full_listing = False
 
     while True:
         print(f"Fetching activities {start}..{start + batch_size - 1}...")
         activities = client.get_activities(start, batch_size)
         if not activities:
+            completed_full_listing = True
             break
 
         for activity in activities:
@@ -90,6 +103,7 @@ def download_all_gpx(
             processed += 1
 
             activity_id = str(activity["activityId"])
+            seen_ids.add(activity_id)
             if activity_id in already_downloaded:
                 skipped_existing += 1
                 continue
@@ -144,13 +158,32 @@ def download_all_gpx(
         if max_activities is not None and processed >= max_activities:
             break
         if len(activities) < batch_size:
+            completed_full_listing = True
             break
         start += batch_size
+
+    if prune and max_activities is None and completed_full_listing:
+        if seen_ids:
+            removed_ids = already_downloaded - seen_ids
+            for activity_id in sorted(removed_ids):
+                for path in existing_files.get(activity_id, []):
+                    try:
+                        path.unlink()
+                        pruned += 1
+                        print(f"  [PRUNE] Removed {path.name}")
+                    except OSError as exc:
+                        print(f"  [WARN] Could not remove {path.name}: {exc}", file=sys.stderr)
+        elif already_downloaded:
+            print(
+                "Warning: Garmin returned 0 activities; skipping prune to protect local archive.",
+                file=sys.stderr,
+            )
 
     print("\nDone!")
     print(f"  Downloaded:       {downloaded}")
     print(f"  Skipped existing: {skipped_existing}")
     print(f"  Skipped no GPS:   {skipped_no_gps}")
+    print(f"  Pruned deleted:   {pruned}")
     print(f"  Failed:           {failed}")
 
 
@@ -188,6 +221,12 @@ def main() -> int:
         default=None,
         help="Maximum number of activities to process (useful for testing)",
     )
+    parser.add_argument(
+        "--prune",
+        action=argparse.BooleanOptionalAction,
+        default=env_bool("SYNC_PRUNE", True),
+        help="Delete local GPX files removed from Garmin Connect (default: enabled, or $SYNC_PRUNE)",
+    )
     args = parser.parse_args()
 
     try:
@@ -197,6 +236,7 @@ def main() -> int:
             output_dir=args.output_dir,
             delay=args.delay,
             max_activities=args.limit,
+            prune=args.prune,
         )
     except (GarminConnectAuthenticationError, GarminConnectConnectionError) as exc:
         print(f"Garmin error: {exc}", file=sys.stderr)
