@@ -1,16 +1,150 @@
 #!/usr/bin/env python3
-"""Serve the Sports Heatmap website locally and open it in the default browser."""
+"""Serve the Sports Heatmap website locally and expose an on-demand Garmin sync endpoint."""
 
 import argparse
 import functools
 import http.server
+import json
 import os
+import re
+import subprocess
+import sys
 import threading
 import webbrowser
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-SITE_DIR = Path(__file__).resolve().parent / "site"
+APP_DIR = Path(__file__).resolve().parent
+SITE_DIR = APP_DIR / "site"
+
+sync_lock = threading.Lock()
+sync_state: dict = {
+    "running": False,
+    "phase": "idle",
+    "started_at": None,
+    "finished_at": None,
+    "last_ok": None,
+    "message": "",
+}
+
+
+def has_garmin_credentials() -> bool:
+    data_dir = os.environ.get("DATA_DIR")
+    tokens_dir = Path(data_dir) / ".garmin_tokens" if data_dir else Path(".garmin_tokens")
+    if tokens_dir.is_dir() and any(tokens_dir.iterdir()):
+        return True
+    return bool(os.environ.get("GARMIN_EMAIL") and os.environ.get("GARMIN_PASSWORD"))
+
+
+def _run_sync_worker() -> None:
+    try:
+        with sync_lock:
+            sync_state["phase"] = "downloading"
+            sync_state["message"] = "Downloading GPX tracks from Garmin…"
+
+        dl = subprocess.run(
+            [sys.executable, str(APP_DIR / "download_gpx.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if dl.stdout:
+            print(dl.stdout, end="", flush=True)
+        if dl.stderr:
+            print(dl.stderr, end="", file=sys.stderr, flush=True)
+
+        if dl.returncode != 0:
+            err_line = (dl.stderr or dl.stdout or "").strip().splitlines()
+            msg = err_line[-1] if err_line else f"download_gpx.py exited with code {dl.returncode}"
+            with sync_lock:
+                sync_state.update(
+                    running=False,
+                    phase="idle",
+                    finished_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+                    last_ok=False,
+                    message=f"Download failed: {msg}",
+                )
+            return
+
+        m_dl = re.search(r"Downloaded:\s*(\d+)", dl.stdout)
+        m_pr = re.search(r"Pruned deleted:\s*(\d+)", dl.stdout)
+        downloaded = int(m_dl.group(1)) if m_dl else 0
+        pruned = int(m_pr.group(1)) if m_pr else 0
+
+        with sync_lock:
+            sync_state["phase"] = "building"
+            sync_state["message"] = "Rebuilding heatmap dataset…"
+
+        bd = subprocess.run(
+            [sys.executable, str(APP_DIR / "build_data.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if bd.stdout:
+            print(bd.stdout, end="", flush=True)
+        if bd.stderr:
+            print(bd.stderr, end="", file=sys.stderr, flush=True)
+
+        if bd.returncode != 0:
+            err_line = (bd.stderr or bd.stdout or "").strip().splitlines()
+            msg = err_line[-1] if err_line else f"build_data.py exited with code {bd.returncode}"
+            with sync_lock:
+                sync_state.update(
+                    running=False,
+                    phase="idle",
+                    finished_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+                    last_ok=False,
+                    message=f"Build failed: {msg}",
+                )
+            return
+
+        parts = [f"+{downloaded} new"]
+        if pruned:
+            parts.append(f"-{pruned} pruned")
+        with sync_lock:
+            sync_state.update(
+                running=False,
+                phase="idle",
+                finished_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+                last_ok=True,
+                message=f"Synced ({', '.join(parts)})",
+            )
+    except Exception as exc:
+        with sync_lock:
+            sync_state.update(
+                running=False,
+                phase="idle",
+                finished_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+                last_ok=False,
+                message=f"Sync error: {exc}",
+            )
+
+
+def start_sync() -> tuple[int, dict]:
+    if not has_garmin_credentials():
+        return 400, {
+            **sync_state,
+            "has_credentials": False,
+            "message": "No Garmin credentials or cached tokens found.",
+        }
+
+    with sync_lock:
+        if sync_state["running"]:
+            return 202, {**sync_state, "has_credentials": True}
+        sync_state.update(
+            running=True,
+            phase="downloading",
+            started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+            finished_at=None,
+            last_ok=None,
+            message="Starting Garmin sync…",
+        )
+        snapshot = {**sync_state, "has_credentials": True}
+
+    threading.Thread(target=_run_sync_worker, daemon=True).start()
+    return 202, snapshot
 
 
 class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
@@ -30,6 +164,29 @@ class HeatmapRequestHandler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
+
+    def _send_json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        if urlsplit(self.path).path == "/api/sync":
+            with sync_lock:
+                payload = {**sync_state, "has_credentials": has_garmin_credentials()}
+            self._send_json(200, payload)
+            return
+        super().do_GET()
+
+    def do_POST(self) -> None:
+        if urlsplit(self.path).path == "/api/sync":
+            status, payload = start_sync()
+            self._send_json(status, payload)
+            return
+        self._send_json(404, {"error": "Not found"})
 
 
 def main() -> None:

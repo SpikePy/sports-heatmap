@@ -279,6 +279,8 @@ const inspectorSubtitle = document.getElementById("inspector-subtitle");
 const inspectorList = document.getElementById("inspector-list");
 const highlightBar = document.getElementById("highlight-bar");
 const highlightLabel = document.getElementById("highlight-label");
+const syncBtn = document.getElementById("sync-garmin");
+const syncStatusEl = document.getElementById("sync-status");
 
 function applyFilters() {
   filteredTracks = allTracks.filter((t) => {
@@ -649,29 +651,126 @@ document.getElementById("close-inspector").addEventListener("click", () => {
 
 document.getElementById("clear-highlight").addEventListener("click", clearHighlight);
 
-// Load tracks data
-fetch("data/tracks.json")
-  .then((r) => {
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json();
-  })
-  .then((data) => {
-    allTracks = data.tracks || [];
-    for (const t of allTracks) activeSports.add(t.category);
-    renderSportChips();
-    populateDateRange();
-    applyFilters();
+function setSyncStatus(text, isError = false) {
+  if (!text) {
+    syncStatusEl.classList.add("hidden");
+    syncStatusEl.textContent = "";
+    syncStatusEl.classList.remove("error");
+    return;
+  }
+  syncStatusEl.textContent = text;
+  syncStatusEl.classList.toggle("error", isError);
+  syncStatusEl.classList.remove("hidden");
+}
 
-    // Zoom to the densest cluster (median lat/lon of tracks) so distant vacation tracks don't zoom out to the whole world
-    if (allTracks.length) {
-      const lats = allTracks.map((t) => (t.bbox[0] + t.bbox[2]) / 2).sort((a, b) => a - b);
-      const lons = allTracks.map((t) => (t.bbox[1] + t.bbox[3]) / 2).sort((a, b) => a - b);
-      const medLat = lats[Math.floor(lats.length / 2)];
-      const medLon = lons[Math.floor(lons.length / 2)];
-      map.setView([medLat, medLon], 11);
-    }
-  })
-  .catch((err) => {
-    statsLine.textContent = `Failed to load tracks: ${err.message}`;
-    console.error(err);
-  });
+function loadTracks({ recenter = false } = {}) {
+  return fetch(`data/tracks.json?t=${Date.now()}`)
+    .then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    })
+    .then((data) => {
+      const prevEmpty = allTracks.length === 0;
+      const prevAtMax = dateToDay === maxDay;
+      const prevAtMin = dateFromDay === minDay;
+
+      allTracks = data.tracks || [];
+      if (prevEmpty) {
+        for (const t of allTracks) activeSports.add(t.category);
+      } else {
+        for (const t of allTracks) {
+          if (!document.querySelector(`#sport-filters .chip[data-sport="${t.category}"]`)) {
+            activeSports.add(t.category);
+          }
+        }
+      }
+      renderSportChips();
+      // Preserve previously deselected sports on reload
+      document.querySelectorAll("#sport-filters .chip").forEach((c) => {
+        c.classList.toggle("active", activeSports.has(c.dataset.sport));
+      });
+
+      const oldFrom = dateFromDay;
+      const oldTo = dateToDay;
+      populateDateRange();
+      if (!prevEmpty) {
+        if (!prevAtMin) dateFromDay = Math.max(minDay, Math.min(maxDay, oldFrom));
+        if (!prevAtMax) dateToDay = Math.max(dateFromDay, Math.min(maxDay, oldTo));
+        dateFromEl.value = dateFromDay;
+        dateToEl.value = dateToDay;
+        updateDateSliderUI();
+      }
+      applyFilters();
+
+      if (recenter && allTracks.length) {
+        const lats = allTracks.map((t) => (t.bbox[0] + t.bbox[2]) / 2).sort((a, b) => a - b);
+        const lons = allTracks.map((t) => (t.bbox[1] + t.bbox[3]) / 2).sort((a, b) => a - b);
+        const medLat = lats[Math.floor(lats.length / 2)];
+        const medLon = lons[Math.floor(lons.length / 2)];
+        map.setView([medLat, medLon], 11);
+      }
+    })
+    .catch((err) => {
+      statsLine.textContent = `Failed to load tracks: ${err.message}`;
+      console.error(err);
+    });
+}
+
+let syncPollTimer = null;
+
+function pollSyncStatus() {
+  fetch("/api/sync")
+    .then((r) => r.json())
+    .then((state) => {
+      if (state.running) {
+        syncBtn.disabled = true;
+        syncBtn.textContent = state.phase === "building" ? "Rebuilding…" : "Syncing Garmin…";
+        setSyncStatus(state.message || "Syncing…");
+        syncPollTimer = setTimeout(pollSyncStatus, 1500);
+        return;
+      }
+      syncBtn.disabled = false;
+      syncBtn.textContent = "Sync Garmin";
+      if (state.last_ok === true) {
+        setSyncStatus(`${state.message} — reloading map…`);
+        loadTracks({ recenter: false }).then(() => {
+          setSyncStatus(state.message || "Sync complete");
+        });
+      } else if (state.last_ok === false) {
+        setSyncStatus(state.message || "Sync failed", true);
+      }
+    })
+    .catch((err) => {
+      syncBtn.disabled = false;
+      syncBtn.textContent = "Sync Garmin";
+      setSyncStatus(`Sync check failed: ${err.message}`, true);
+    });
+}
+
+syncBtn.addEventListener("click", () => {
+  if (syncPollTimer) {
+    clearTimeout(syncPollTimer);
+    syncPollTimer = null;
+  }
+  syncBtn.disabled = true;
+  syncBtn.textContent = "Syncing Garmin…";
+  setSyncStatus("Starting Garmin sync…");
+
+  fetch("/api/sync", { method: "POST" })
+    .then(async (r) => {
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        throw new Error(data.message || `HTTP ${r.status}`);
+      }
+      setSyncStatus(data.message || "Syncing Garmin…");
+      syncPollTimer = setTimeout(pollSyncStatus, 1500);
+    })
+    .catch((err) => {
+      syncBtn.disabled = false;
+      syncBtn.textContent = "Sync Garmin";
+      setSyncStatus(err.message, true);
+    });
+});
+
+// Load tracks data
+loadTracks({ recenter: true });

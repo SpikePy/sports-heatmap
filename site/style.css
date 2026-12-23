@@ -390,22 +390,60 @@ input[type="range"] {
 
 .footer-actions {
   margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.primary-btn {
+.primary-btn,
+.secondary-btn {
   width: 100%;
   padding: 8px 12px;
   border-radius: 8px;
-  border: 1px solid rgba(56, 189, 248, 0.5);
-  background: rgba(56, 189, 248, 0.18);
   color: var(--text);
   font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.primary-btn {
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.18);
 }
 
 .primary-btn:hover {
   background: rgba(56, 189, 248, 0.3);
+}
+
+.secondary-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.secondary-btn:hover:not(:disabled) {
+  border-color: rgba(148, 163, 184, 0.55);
+  background: rgba(51, 65, 85, 0.9);
+}
+
+.secondary-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.sync-status {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  color: var(--accent);
+  line-height: 1.35;
+}
+
+.sync-status.error {
+  color: #f87171;
+}
+
+.sync-status.hidden {
+  display: none;
 }
 
 .hint {
