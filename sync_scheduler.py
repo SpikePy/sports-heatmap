@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cron-based background scheduler for periodic Garmin GPX sync and dataset rebuild."""
+"""Cron-based background scheduler for startup & periodic Garmin GPX sync and dataset rebuild."""
 
 import os
 import signal
@@ -22,9 +22,19 @@ def handle_signal(signum: int, _frame) -> None:
     stop_event.set()
 
 
-def run_sync() -> None:
+def has_credentials() -> bool:
+    data_dir = os.environ.get("DATA_DIR")
+    tokens_dir = Path(data_dir) / ".garmin_tokens" if data_dir else Path(".garmin_tokens")
+    if tokens_dir.is_dir() and any(tokens_dir.iterdir()):
+        return True
+    if os.environ.get("GARMIN_EMAIL") and os.environ.get("GARMIN_PASSWORD"):
+        return True
+    return False
+
+
+def run_sync(reason: str = "scheduled") -> None:
     ts = datetime.now().astimezone().isoformat(timespec="seconds")
-    print(f"[sync-scheduler] Starting scheduled Garmin GPX sync at {ts}...", flush=True)
+    print(f"[sync-scheduler] Starting {reason} Garmin GPX sync at {ts}...", flush=True)
 
     dl = subprocess.run([sys.executable, str(APP_DIR / "download_gpx.py")], check=False)
     if dl.returncode != 0:
@@ -45,12 +55,32 @@ def run_sync() -> None:
         return
 
     done_ts = datetime.now().astimezone().isoformat(timespec="seconds")
-    print(f"[sync-scheduler] Sync and rebuild completed at {done_ts}.", flush=True)
+    print(f"[sync-scheduler] {reason.capitalize()} sync and rebuild completed at {done_ts}.", flush=True)
 
 
 def main() -> int:
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
+
+    sync_on_start = os.environ.get("SYNC_ON_START", "1").strip().lower() not in DISABLED_VALUES
+    if sync_on_start:
+        if has_credentials():
+            try:
+                run_sync(reason="startup")
+            except Exception as exc:
+                print(
+                    f"[sync-scheduler] Unexpected error during startup sync: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        else:
+            print(
+                "[sync-scheduler] Skipping startup sync: no Garmin credentials or cached tokens found.",
+                flush=True,
+            )
+
+    if stop_event.is_set():
+        return 0
 
     expr = os.environ.get("SYNC_CRON", "0 3 * * *").strip()
     if expr.lower() in DISABLED_VALUES:
@@ -80,8 +110,15 @@ def main() -> int:
         if stop_event.wait(timeout=wait_seconds):
             break
 
+        if not has_credentials():
+            print(
+                "[sync-scheduler] Skipping scheduled sync: no Garmin credentials or cached tokens found.",
+                flush=True,
+            )
+            continue
+
         try:
-            run_sync()
+            run_sync(reason="scheduled")
         except Exception as exc:
             print(f"[sync-scheduler] Unexpected error during sync: {exc}", file=sys.stderr, flush=True)
 

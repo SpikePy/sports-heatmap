@@ -41,7 +41,7 @@ html, body, #map {
 #controls {
   top: 16px;
   left: 16px;
-  width: 310px;
+  width: 326px;
   max-height: calc(100vh - 32px);
   overflow-y: auto;
 }
@@ -181,18 +181,36 @@ h2 {
   opacity: 0.75;
 }
 
-.date-labels {
+.date-inputs {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
+  gap: 5px;
   margin-bottom: 8px;
 }
 
-.date-labels .muted {
+.date-inputs input[type="date"] {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 6px;
+  font-size: 0.76rem;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+}
+
+.date-inputs input[type="date"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.date-inputs .muted {
   margin-top: 0;
   font-size: 0.72rem;
+  flex-shrink: 0;
 }
 
 .range-slider {
@@ -285,6 +303,35 @@ h2 {
 .range-input::-moz-range-thumb:hover {
   transform: scale(1.12);
   background: var(--accent-hover);
+}
+
+.intensity-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.intensity-input-wrap input[type="number"] {
+  width: 60px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 0.78rem;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color-scheme: dark;
+}
+
+.intensity-input-wrap input[type="number"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.intensity-input-wrap .muted {
+  margin-top: 0;
 }
 
 input[type="range"] {

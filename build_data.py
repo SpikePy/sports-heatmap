@@ -180,7 +180,9 @@ def main() -> None:
         "count": len(tracks),
         "tracks": tracks,
     }
-    args.out_file.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    tmp_file = args.out_file.with_name(f".{args.out_file.name}.tmp")
+    tmp_file.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    tmp_file.replace(args.out_file)
     size_mb = args.out_file.stat().st_size / (1024 * 1024)
     print(
         f"Done in {time.time() - t0:.1f}s: {len(tracks)} tracks, "

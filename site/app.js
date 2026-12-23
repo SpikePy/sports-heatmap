@@ -144,8 +144,8 @@ const TrackHeatmapLayer = L.Layer.extend({
 
     // Scale line width & per-track heat contribution with zoom
     const baseWidth = Math.max(2.0, Math.min(6.0, (zoom - 6) * 0.65));
-    const coreAlpha = Math.min(0.55, Math.max(0.08, 0.16 * this._intensity));
-    const haloAlpha = Math.min(0.28, coreAlpha * 0.45);
+    const coreAlpha = Math.min(0.95, Math.max(0.02, 0.16 * this._intensity));
+    const haloAlpha = Math.min(0.45, coreAlpha * 0.45);
 
     // Accumulate visit density in the alpha channel using source-over
     ctx.save();
@@ -251,11 +251,11 @@ const statsLine = document.getElementById("stats-line");
 const sportFiltersEl = document.getElementById("sport-filters");
 const dateFromEl = document.getElementById("date-from");
 const dateToEl = document.getElementById("date-to");
-const dateFromLabelEl = document.getElementById("date-from-label");
-const dateToLabelEl = document.getElementById("date-to-label");
+const dateFromInputEl = document.getElementById("date-from-input");
+const dateToInputEl = document.getElementById("date-to-input");
 const dateRangeFillEl = document.getElementById("date-range-fill");
 const intensitySlider = document.getElementById("intensity-slider");
-const intensityVal = document.getElementById("intensity-val");
+const intensityInput = document.getElementById("intensity-input");
 const inspectorEl = document.getElementById("inspector");
 const inspectorTitle = document.getElementById("inspector-title");
 const inspectorSubtitle = document.getElementById("inspector-subtitle");
@@ -328,8 +328,8 @@ function renderSportChips() {
 
 function updateDateSliderUI() {
   if (!allTracks.length) return;
-  dateFromLabelEl.textContent = formatDateDay(dateFromDay);
-  dateToLabelEl.textContent = formatDateDay(dateToDay);
+  dateFromInputEl.value = formatDateDay(dateFromDay);
+  dateToInputEl.value = formatDateDay(dateToDay);
 
   const span = maxDay - minDay;
   const leftPct = span > 0 ? ((dateFromDay - minDay) / span) * 100 : 0;
@@ -354,6 +354,9 @@ function populateDateRange() {
   dateFromDay = minDay;
   dateToDay = maxDay;
 
+  const minStr = formatDateDay(minDay);
+  const maxStr = formatDateDay(maxDay);
+
   dateFromEl.min = minDay;
   dateFromEl.max = maxDay;
   dateFromEl.value = dateFromDay;
@@ -361,6 +364,11 @@ function populateDateRange() {
   dateToEl.min = minDay;
   dateToEl.max = maxDay;
   dateToEl.value = dateToDay;
+
+  dateFromInputEl.min = minStr;
+  dateFromInputEl.max = maxStr;
+  dateToInputEl.min = minStr;
+  dateToInputEl.max = maxStr;
 
   updateDateSliderUI();
 }
@@ -522,6 +530,42 @@ dateToEl.addEventListener("input", () => {
   scheduleApplyFilters();
 });
 
+dateFromInputEl.addEventListener("change", () => {
+  if (!allTracks.length) return;
+  const parsed = parseDateDay(dateFromInputEl.value);
+  if (Number.isNaN(parsed)) {
+    updateDateSliderUI();
+    return;
+  }
+  const clamped = Math.max(minDay, Math.min(maxDay, parsed));
+  dateFromDay = clamped;
+  if (dateFromDay > dateToDay) {
+    dateToDay = dateFromDay;
+    dateToEl.value = dateToDay;
+  }
+  dateFromEl.value = dateFromDay;
+  updateDateSliderUI();
+  applyFilters();
+});
+
+dateToInputEl.addEventListener("change", () => {
+  if (!allTracks.length) return;
+  const parsed = parseDateDay(dateToInputEl.value);
+  if (Number.isNaN(parsed)) {
+    updateDateSliderUI();
+    return;
+  }
+  const clamped = Math.max(minDay, Math.min(maxDay, parsed));
+  dateToDay = clamped;
+  if (dateToDay < dateFromDay) {
+    dateFromDay = dateToDay;
+    dateFromEl.value = dateFromDay;
+  }
+  dateToEl.value = dateToDay;
+  updateDateSliderUI();
+  applyFilters();
+});
+
 document.getElementById("date-reset").addEventListener("click", () => {
   if (!allTracks.length) return;
   dateFromDay = minDay;
@@ -534,8 +578,20 @@ document.getElementById("date-reset").addEventListener("click", () => {
 
 intensitySlider.addEventListener("input", () => {
   const val = parseFloat(intensitySlider.value);
-  intensityVal.textContent = `${val.toFixed(1)}×`;
+  intensityInput.value = val.toFixed(1);
   heatmapLayer.setIntensity(val);
+});
+
+intensityInput.addEventListener("change", () => {
+  const parsed = parseFloat(intensityInput.value.replace(",", "."));
+  if (Number.isNaN(parsed)) {
+    intensityInput.value = heatmapLayer._intensity.toFixed(1);
+    return;
+  }
+  const clamped = Math.max(0.1, Math.min(10.0, parsed));
+  intensityInput.value = Number.isInteger(clamped * 10) ? clamped.toFixed(1) : String(clamped);
+  intensitySlider.value = Math.max(0.3, Math.min(3.0, clamped));
+  heatmapLayer.setIntensity(clamped);
 });
 
 document.querySelectorAll(".seg-btn").forEach((btn) => {

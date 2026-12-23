@@ -49,10 +49,11 @@ docker compose up -d
 
 Then open **http://localhost:8000** in your browser.
 
-### Scheduled Automatic Sync (`SYNC_CRON`)
+### Scheduled & Startup Automatic Sync (`SYNC_ON_START`, `SYNC_CRON`)
 
-While the container is running, an integrated cron scheduler (`sync_scheduler.py`) automatically downloads new GPX tracks from Garmin Connect (using the cached session tokens in `/data/.garmin_tokens`) and rebuilds `/data/tracks.json`.
+While the container is running, an integrated scheduler (`sync_scheduler.py`) automatically downloads new GPX tracks from Garmin Connect (whenever cached tokens exist in `/data/.garmin_tokens` or `GARMIN_EMAIL`/`GARMIN_PASSWORD` are set) and atomically rebuilds `/data/tracks.json`:
 
+- **On container startup:** Runs an immediate background sync + rebuild if credentials/tokens are present (`SYNC_ON_START=1` by default; set to `0`/`off` to disable). The web server starts immediately without blocking.
 - **Default schedule:** `0 3 * * *` (once daily at 03:00 in the container's `TZ` timezone).
 - **Syntax:** Standard 5-field cron expression (`minute hour day-of-month month day-of-week`) or aliases like `@daily`, `@hourly`, `@weekly`.
   - Examples:
@@ -65,6 +66,7 @@ While the container is running, an integrated cron scheduler (`sync_scheduler.py
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `SYNC_ON_START` | `1` | Run a background Garmin GPX sync & rebuild on container startup if credentials/tokens exist (`0` / `off` to disable) |
 | `SYNC_CRON` | `0 3 * * *` | Cron expression for automatic Garmin GPX sync & dataset rebuild (`off` / `""` to disable) |
 | `TZ` | `UTC` | Timezone used for `SYNC_CRON` schedules and log timestamps (e.g. `Europe/Berlin`) |
 | `AUTO_BUILD` | `1` | Build `/data/tracks.json` on startup if missing and `/data/gpx` contains `.gpx` files |

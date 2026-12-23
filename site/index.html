@@ -42,10 +42,10 @@
           <span class="section-label">Date Range</span>
           <button id="date-reset" class="link-btn">Reset</button>
         </div>
-        <div class="date-labels">
-          <span id="date-from-label">—</span>
+        <div class="date-inputs">
+          <input id="date-from-input" type="date" aria-label="Start date input" />
           <span class="muted">to</span>
-          <span id="date-to-label">—</span>
+          <input id="date-to-input" type="date" aria-label="End date input" />
         </div>
         <div class="range-slider">
           <div class="range-track"></div>
@@ -58,7 +58,10 @@
       <section class="control-section">
         <div class="section-row">
           <span class="section-label">Heat Intensity</span>
-          <span id="intensity-val" class="muted">1.0×</span>
+          <div class="intensity-input-wrap">
+            <input id="intensity-input" type="number" min="0.1" max="10" step="0.1" value="1.0" aria-label="Heat intensity value" />
+            <span class="muted">×</span>
+          </div>
         </div>
         <input id="intensity-slider" type="range" min="0.3" max="3.0" step="0.1" value="1.0" />
         <div class="legend">
