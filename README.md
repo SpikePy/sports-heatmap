@@ -2,6 +2,8 @@
 
 An interactive OpenStreetMap thermal heatmap for your Garmin Connect GPS activities.
 
+![Sports Heatmap screenshot](docs/screenshot.png)
+
 ## Features
 
 - **Garmin Connect Bulk GPX Downloader** (`download_gpx.py`)

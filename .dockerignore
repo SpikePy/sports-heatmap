@@ -11,5 +11,6 @@ __pycache__/
 .env
 .env.*
 docker-compose.yml
+docs/
 agent.md
 README.md
