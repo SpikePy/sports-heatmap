@@ -148,7 +148,9 @@ const TrackHeatmapLayer = L.Layer.extend({
     const zoom = this._map.getZoom();
 
     // Scale line width & per-track heat contribution with zoom
-    const baseWidth = Math.max(2.0, Math.min(6.0, (zoom - 6) * 0.65));
+    // Lines get fatter when zoomed out (boost below zoom 10) so tracks stay visible
+    const zoomOutBoost = Math.max(0, 10 - zoom) * 0.6;
+    const baseWidth = Math.min(8.0, Math.max(2.0, Math.min(6.0, (zoom - 6) * 0.65)) + zoomOutBoost);
     const coreAlpha = Math.min(0.95, Math.max(0.02, 0.16 * this._intensity));
     const haloAlpha = Math.min(0.45, coreAlpha * 0.45);
 
